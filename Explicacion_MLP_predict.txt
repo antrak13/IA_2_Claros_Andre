@@ -1,0 +1,170 @@
+EXPLICACION DEL CUADERNILLO MLP_predict.ipynb
+
+Objetivo general
+Este cuadernillo entrena y evalua un modelo MLP (Perceptron Multicapa) para predecir el precio Close de Bitcoin usando ventanas temporales. Tambien incluye visualizaciones globales, por ventana y una proyeccion futura.
+
+--------------------------------------------------
+1) Importacion de librerias y configuracion inicial
+--------------------------------------------------
+Se importan librerias para:
+- Manejo de datos: pandas, numpy
+- Deep learning: torch, torch.nn
+- Visualizacion: matplotlib
+- Escalado y metricas: sklearn
+- Carga por lotes: DataLoader y TensorDataset
+
+Luego se detecta si hay GPU disponible (cuda) o CPU, y se fijan semillas aleatorias para mejorar reproducibilidad.
+
+--------------------------------------------------
+2) Carga y limpieza del dataset
+--------------------------------------------------
+Proceso realizado:
+- Busca primero el CSV en cache local de kagglehub.
+- Si no existe, intenta descargarlo con reintentos.
+- Carga el archivo btcusd_1-min_data.csv.
+- Convierte Timestamp a fecha/hora.
+- Ordena por tiempo.
+- Re-muestrea a 5 minutos (reduce ruido y tamano).
+- Elimina valores faltantes y filas con volumen no valido.
+
+Resultado:
+Se obtiene un DataFrame temporal limpio con OHLCV.
+
+--------------------------------------------------
+3) Preparacion en ventanas (enfoque original)
+--------------------------------------------------
+Se usan las 5 features:
+- Open
+- High
+- Low
+- Close
+- Volume
+
+Paso a paso:
+- Se escala todo con MinMaxScaler para estabilidad numerica.
+- Se crean ventanas deslizantes con:
+  - window_size = 60
+  - step = 5
+- Cada muestra X contiene 60 pasos x 5 features.
+- El objetivo y es el Close siguiente a la ventana.
+- Se aplana cada ventana para el MLP: 60 x 5 = 300 entradas.
+
+Division temporal:
+- Train: 70%
+- Validacion: 15%
+- Test: 15%
+
+Luego se convierten a tensores y DataLoaders.
+
+--------------------------------------------------
+4) Arquitectura del MLP mejorado
+--------------------------------------------------
+Modelo MLPImproved:
+- Entrada: 300
+- Capas densas con activacion GELU
+- Normalizacion LayerNorm
+- Dropout para regularizacion
+- Salida: 1 (Close escalado)
+
+Optimizacion:
+- Loss: SmoothL1Loss
+- Optimizador: AdamW
+- Scheduler: ReduceLROnPlateau
+- Gradient clipping
+- Early stopping por validacion
+
+Objetivo:
+Reducir sobreajuste y mejorar generalizacion en datos financieros.
+
+--------------------------------------------------
+5) Evaluacion base (modelo directo)
+--------------------------------------------------
+En test:
+- Se generan predicciones escaladas.
+- Se desescala solo Close con un scaler de 1 columna.
+- Se calculan metricas:
+  - MAE
+  - RMSE
+  - MAPE
+  - R2
+  - Precision direccional (si acierta subida o bajada)
+
+Visualizaciones:
+- Curva Real vs Predicho (global en test)
+- Curva de entrenamiento (train y val)
+
+--------------------------------------------------
+6) Grafica por ventanas
+--------------------------------------------------
+Se grafica para varias ventanas:
+- Linea negra: historial Close dentro de la ventana
+- Punto rojo: valor real siguiente
+- Punto azul: valor predicho siguiente
+
+Esta vista sirve para diagnosticar si el modelo se queda sistematicamente por arriba o por abajo en distintos contextos.
+
+--------------------------------------------------
+7) Historico reciente + prediccion futura
+--------------------------------------------------
+Se construye una grafica con:
+- Ultimo periodo historico (por defecto 30 dias)
+- Periodo futuro (por defecto 30 dias)
+
+Para proyectar hacia adelante:
+- Se toma la ultima ventana disponible.
+- Se predice Close futuro en forma autoregresiva.
+- Como el modelo original usa 5 features y solo predice Close, se aproxima Open/High/Low con el Close predicho y Volume con una media reciente.
+
+La grafica final muestra:
+- Historico en azul
+- Futuro en naranja
+- Linea vertical de separacion entre historia y pronostico
+
+--------------------------------------------------
+8) Mejora de calibracion: MLP residual
+--------------------------------------------------
+Problema detectado:
+En algunas corridas, el modelo directo presentaba sesgo de nivel (predicciones desplazadas respecto al valor real).
+
+Solucion aplicada:
+Entrenamiento residual manteniendo MLP + ventanas.
+
+Idea:
+- En lugar de predecir Close absoluto, el modelo predice:
+  delta = Close(t+1) - Close(t)
+- Luego se reconstruye:
+  Close_pred(t+1) = ultimo_close_ventana + delta_pred
+
+Ventaja:
+Suele mejorar la calibracion y reducir errores de offset en series financieras.
+
+Este bloque residual incluye:
+- Re-preparacion de datos para delta
+- Reentrenamiento con misma familia MLP
+- Evaluacion y metricas residuales
+- Grafica global real vs predicho residual
+- Grafica por ventanas residual
+- Curva de entrenamiento residual
+
+--------------------------------------------------
+9) Como interpretar resultados
+--------------------------------------------------
+- MAE y RMSE mas bajos indican mejor ajuste en escala de dolares.
+- MAPE bajo indica mejor error relativo porcentual.
+- R2 cercano a 1 indica mayor varianza explicada.
+- Precision direccional alta indica mejor capacidad para acertar sentido del movimiento.
+
+Si la prediccion luce siempre por debajo o por encima:
+- Revisar sesgo de salida
+- Preferir enfoque residual
+- Ajustar hiperparametros (ventana, step, learning rate, epochs)
+
+--------------------------------------------------
+10) Recomendaciones practicas
+--------------------------------------------------
+- Ejecutar celdas en orden.
+- Si cambias preprocesado, reentrenar desde cero.
+- Comparar siempre modelo directo vs residual con las mismas metricas.
+- Para pronostico a largo horizonte, usar la grafica futura como tendencia aproximada, no como valor exacto garantizado.
+
+Fin del documento.
